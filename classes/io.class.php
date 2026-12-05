@@ -50,6 +50,10 @@ class io {
 		return $ret;
 	}
 
+	// IPs connues de cloud.homewizard.com : le DNS alterne entre deux adresses,
+	// et l'une d'elles ne répond plus (connexion vide). On force celle qui fonctionne.
+	private $cloud_ips = array('35.189.201.110', '149.210.166.140');
+
 	public function setCurlOptions($url) {
 		$ch = curl_init();
 		curl_setopt( $ch, CURLOPT_URL, $url );
@@ -58,12 +62,40 @@ class io {
 		curl_setopt( $ch, CURLOPT_SSL_VERIFYPEER, false );
 		curl_setopt( $ch, CURLOPT_HTTPAUTH, CURLAUTH_BASIC );
 
+		// Force l'IP qui répond pour cloud.homewizard.com, avec repli sur l'autre
+		if ( strpos( $url, 'cloud.homewizard.com' ) !== false ) {
+			$resolve = array();
+			foreach ( $this->cloud_ips as $ip ) {
+				$resolve[] = 'cloud.homewizard.com:443:' . $ip;
+			}
+			curl_setopt( $ch, CURLOPT_RESOLVE, $resolve );
+		}
+
 		return $ch;
+	}
+
+	// Comme getLoginToken mais réessaie avec chaque IP connue si la première échoue
+	private function execWithFallback($ch, $url) {
+		$output = curl_exec( $ch );
+		if ( $output !== false ) {
+			return $output;
+		}
+		if ( strpos( $url, 'cloud.homewizard.com' ) === false ) {
+			return false;
+		}
+		foreach ( $this->cloud_ips as $ip ) {
+			curl_setopt( $ch, CURLOPT_RESOLVE, array( 'cloud.homewizard.com:443:' . $ip ) );
+			$output = curl_exec( $ch );
+			if ( $output !== false ) {
+				return $output;
+			}
+		}
+		return false;
 	}
 
 	public function getLoginToken() {
 		$ch     = $this->setCurlOptions( $this->getLoginUrl() );
-		$output = curl_exec( $ch );
+		$output = $this->execWithFallback( $ch, $this->getLoginUrl() );
 		curl_close( $ch );
 		if (!$output) {
 			return $this->createResponse( false, curl_error( $ch ) );
